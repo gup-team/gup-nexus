@@ -5350,13 +5350,40 @@ async function minPdfBlob(m){
     const fw=fr.contentWindow;await new Promise((ok,no)=>{const x=dd.createElement("script");x.src=MIN_H2I;x.onload=ok;x.onerror=no;dd.head.appendChild(x)});
     try{await Promise.race([Promise.all([400,500,800].map(w=>dd.fonts.load(w+" 16px Tajawal"))),new Promise(r=>setTimeout(r,4000))])}catch(e){}
     const img=dd.querySelector("img");if(img&&!img.complete)await new Promise(r=>{img.onload=img.onerror=r;setTimeout(r,3000)});
-    const node=dd.querySelector(".mp"),H=Math.max(PH,Math.ceil(node.getBoundingClientRect().height)),t0=node.getBoundingClientRect().top;fr.style.height=H+"px";
-    const cand=[...node.querySelectorAll(".sec,li,tr,.mt>*,.nt>div,.tx>div,.ft")].map(e=>Math.floor(e.getBoundingClientRect().top-t0)).sort((a,b)=>a-b);
-    const cuts=[0];while(H-cuts[cuts.length-1]>PH){const st=cuts[cuts.length-1];let c=cand.filter(y=>y>st+200&&y<=st+PH-16).pop();if(!c)c=st+PH;cuts.push(c)}cuts.push(H);
-    const S2=2,cv=await fw.htmlToImage.toCanvas(node,{pixelRatio:S2,backgroundColor:"#ffffff",fontEmbedCSS:css,width:W,height:H});
-    const {jsPDF}=window.jspdf,pdf=new jsPDF({unit:"pt",format:"a4",compress:true}),pw=pdf.internal.pageSize.getWidth(),k=pw/W;
-    for(let i=0;i<cuts.length-1;i++){if(i)pdf.addPage();const h=cuts[i+1]-cuts[i],c2=document.createElement("canvas");c2.width=W*S2;c2.height=h*S2;const g=c2.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c2.width,c2.height);
-      g.drawImage(cv,0,cuts[i]*S2,W*S2,h*S2,0,0,W*S2,h*S2);pdf.addImage(c2.toDataURL("image/jpeg",0.93),"JPEG",0,0,pw,h*k)}
+    /* v9l: real A4 pages laid out in the page itself. Content flows paragraph by paragraph (never mid-line);
+       a heading always goes with its first lines; a section that runs onto the next page repeats its heading with «(تابع)»;
+       a table repeats its header row; every page has margins and the footer with «صفحة X من N». */
+    const src=dd.querySelector(".mp");src.style.display="none";
+    const SPLIT=e=>e.nodeType===1&&e.matches(".sec,.tx,.mt,.nt,ul,ol,table,tbody");
+    const pages=[];
+    const mkPage=first=>{const pg=dd.createElement("div");pg.className="pg"+(first?"":" cont");pg.innerHTML=(first?src.querySelector(".hd").outerHTML+src.querySelector(".ttl").outerHTML:"")+`<div class="bd"></div><div class="ft">${src.querySelector(".ft").innerHTML}<div class="pn"></div></div>`;dd.body.appendChild(pg);pages.push(pg);return pg.querySelector(".bd")};
+    let path=[mkPage(true)];
+    const fits=()=>{const b=path[0];return b.scrollHeight<=b.clientHeight+1};
+    const newPage=(chain,skipCont)=>{path=[mkPage(false)];chain.forEach((sv,i)=>{const c=sv.cloneNode(false);if(i===0&&c.classList)c.classList.add("first");path[path.length-1].appendChild(c);
+        if(sv.matches(".sec")&&!skipCont){const h=sv.querySelector(":scope>.lb");if(h){const hc=h.cloneNode(true);hc.insertAdjacentHTML("beforeend",' <span class="ctn">(تابع)</span>');hc.dataset.cont="1";c.appendChild(hc)}}
+        if(sv.tagName==="TABLE"){const th=sv.querySelector(":scope>thead");if(th)c.appendChild(th.cloneNode(true))}
+        path.push(c)})};
+    const place=(node,depth,chain)=>{path[depth].appendChild(node);if(fits())return;node.remove();
+      const carry=[];const prev=path[depth].lastElementChild;
+      if(prev&&prev.matches(".lb,.sl")&&!prev.dataset.cont){carry.push(prev);prev.remove()}
+      newPage(chain,carry.some(x=>x.matches(".lb")));carry.forEach(x=>path[depth].appendChild(x));path[depth].appendChild(node)};
+    /* a whole section that fits on one page is kept together: if it doesn't fit in what's left of this page
+       (and this page is already at least half full), it moves to the next page instead of being split */
+    const fitsAlone=k=>{const b=mkPage(false),pg=pages.pop();const c=k.cloneNode(true);if(c.classList)c.classList.add("first");b.appendChild(c);const ok=b.scrollHeight<=b.clientHeight+1;pg.remove();return ok};
+    const walk=(sv,depth,chain)=>{for(const k of [...sv.childNodes]){if(k.nodeType===3&&!k.textContent.trim())continue;
+        if(depth===0&&k.nodeType===1&&k.matches(".sec")){const b=path[0],used=b.scrollHeight;const c=k.cloneNode(true);b.appendChild(c);if(fits())continue;c.remove();
+          if(used>=b.clientHeight*0.5&&fitsAlone(k)){newPage([]);const c2=k.cloneNode(true);c2.classList.add("first");path[0].appendChild(c2);continue}}
+        if(SPLIT(k)){const c=k.cloneNode(false);place(c,depth,chain);path[depth+1]=c;path.length=depth+2;walk(k,depth+1,chain.concat([k]))}
+        else place(k.cloneNode(true),depth,chain)}};
+    walk(src.querySelector(".bd"),0,[]);
+    /* drop shells left empty when a heading moved on with its text */
+    pages.forEach(pg=>[...pg.querySelectorAll(".bd .sec,.bd ul,.bd ol,.bd .tx,.bd .mt,.bd .nt,.bd table,.bd tbody")].reverse().forEach(e=>{if(!e.textContent.trim()&&!e.querySelector("img"))e.remove()}));
+    for(let i=pages.length-1;i>0;i--){if(!pages[i].querySelector(".bd").textContent.trim()){pages[i].remove();pages.splice(i,1)}}
+    pages.forEach((pg,i)=>{pg.querySelector(".pn").textContent=pages.length>1?`صفحة ${i+1} من ${pages.length}`:""});
+    fr.style.height=(pages.length*PH)+"px";
+    const S2=2,{jsPDF}=window.jspdf,pdf=new jsPDF({unit:"pt",format:"a4",compress:true}),pw=pdf.internal.pageSize.getWidth(),ph=pdf.internal.pageSize.getHeight();
+    for(let i=0;i<pages.length;i++){if(i)pdf.addPage();const cv=await fw.htmlToImage.toCanvas(pages[i],{pixelRatio:S2,backgroundColor:"#ffffff",fontEmbedCSS:css,width:W,height:PH});
+      pdf.addImage(cv.toDataURL("image/jpeg",0.93),"JPEG",0,0,pw,ph)}
     pdf.setProperties({title:minPdfName(m).replace(/\.pdf$/,""),subject:"محضر اجتماع",creator:"البوابة الموحدة للخدمات الحكومية"});
     return pdf.output("blob")}finally{fr.remove()}}
 function minToggle(h){const id=h.dataset.minTog,c=h.closest(".min-card"),b=c&&c.querySelector(".min-body");if(!b)return;const op=!minOpen.has(id);if(op)minOpen.add(id);else minOpen.delete(id);
@@ -5381,7 +5408,7 @@ th{background:#2453CE;color:#fff;text-align:right;padding:2.6mm 3mm;font-weight:
 .dg{display:grid;grid-template-columns:1fr 1fr;gap:3.5mm 8mm;margin:0}.dg>div{min-width:0}.dg .w{grid-column:1/-1}.dg b{display:block;font-size:9.5pt;font-weight:500;color:#5A6479;margin:0 0 .8mm}.dg span{display:block;font-size:11.5pt;font-weight:500;line-height:1.5}.dg .w span{font-size:15pt;font-weight:800}.dg .tm{direction:ltr;unicode-bidi:isolate}
 .tx{font-size:11.5pt;line-height:1.8}.tx,.tx *{text-align:right!important}.tx>div{unicode-bidi:plaintext}.lb .no{color:#2453CE}
 .nt{border:1px solid #C9D1DE;padding:3mm 4mm;white-space:pre-wrap;font-size:11pt;line-height:1.8}.ft{margin:0 14mm;padding:4mm 0 8mm;border-top:1px solid #DCE3F0;text-align:center;color:#7A8499;font-size:9pt}
-/* v9i: clearer, heavier text */.mp{color:#0B1220}.hd .dp{margin:0;font-size:12.5pt;font-weight:700;color:#1F2937}.hd .dt{font-size:11pt;font-weight:500;color:#1F2937}.ttl{margin:6mm 14mm 0;text-align:center!important;font-size:22pt;font-weight:800;color:#0B1220;line-height:1.3}.lb{font-size:12.5pt!important;font-weight:800!important;color:#0B1220!important}.lb .no{color:#2453CE}.dg b{font-size:10pt!important;font-weight:500!important;color:#3E475A!important}.dg span{font-size:12pt!important;font-weight:700!important;color:#0B1220}.dg .w span{font-size:16pt!important;font-weight:800!important}.mt,.tx,.nt{font-size:12.5pt!important;font-weight:500!important;color:#0B1220!important;line-height:1.85!important}.mt *{font-weight:inherit}.mt b,.mt strong{font-weight:800}li{font-size:12pt!important;font-weight:500!important;color:#0B1220}.sl{font-size:10.5pt!important;font-weight:700!important;color:#3E475A!important}td{font-size:11.5pt;font-weight:500;color:#0B1220}th{font-size:11.5pt}.ft{color:#4A5468!important;font-size:9.5pt!important;font-weight:500;line-height:1.7}`;
+/* v9i: clearer, heavier text */.mp{color:#0B1220}.hd .dp{margin:0;font-size:12.5pt;font-weight:700;color:#1F2937}.hd .dt{font-size:11pt;font-weight:500;color:#1F2937}.ttl{margin:6mm 14mm 0;text-align:center!important;font-size:22pt;font-weight:800;color:#0B1220;line-height:1.3}.lb{font-size:12.5pt!important;font-weight:800!important;color:#0B1220!important}.lb .no{color:#2453CE}.dg b{font-size:10pt!important;font-weight:500!important;color:#3E475A!important}.dg span{font-size:12pt!important;font-weight:700!important;color:#0B1220}.dg .w span{font-size:16pt!important;font-weight:800!important}.mt,.tx,.nt{font-size:12.5pt!important;font-weight:500!important;color:#0B1220!important;line-height:1.85!important}.mt *{font-weight:inherit}.mt b,.mt strong{font-weight:800}li{font-size:12pt!important;font-weight:500!important;color:#0B1220}.sl{font-size:10.5pt!important;font-weight:700!important;color:#3E475A!important}td{font-size:11.5pt;font-weight:500;color:#0B1220}th{font-size:11.5pt}.ft{color:#4A5468!important;font-size:9.5pt!important;font-weight:500;line-height:1.7}.pg{width:794px;height:1123px;display:flex;flex-direction:column;overflow:hidden;background:#fff;direction:rtl}.pg .bd{flex:1;min-height:0;overflow:hidden}.pg.cont .bd{padding-top:14mm}.pg .ft{flex:none}.pg .pn{margin-top:1mm;font-size:9pt;color:#5A6479}.pg .pn:empty{display:none}.pg .sec.first{border-top:0;padding-top:0}.lb .ctn{font-size:10.5pt;font-weight:500;color:#5A6479}`;
 async function minSheet(m){const acts=meetActs(m).filter(a=>a&&a.title),ps=await S.user.profiles(acts.map(a=>a.ownerId).filter(Boolean)).catch(()=>({}));
   const own=a=>a.ownerId?((ps[a.ownerId]||{}).name||""):(a.ownerName||"");
   const dmy=v=>/^\d{4}-\d{2}-\d{2}$/.test(v||"")?v.slice(8,10)+"/"+v.slice(5,7)+"/"+v.slice(0,4):(v||"");
